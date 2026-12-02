@@ -74,18 +74,41 @@ func Normalize(fields map[string]any) ([]map[string]any, error) {
 		}
 	}
 
+	var commons []map[string]any
 	if whereRaw, ok := fields[keyWhere]; ok {
 		whereMap, isMap := whereRaw.(map[string]any)
 		if !isMap {
 			return nil, ex.Newf("where must be a map")
 		}
-		normalizedWhere, err := normalizeWhere(common, whereMap)
-		if err != nil {
-			return nil, err
+
+		// The presence of qualifiers in where might cause rule branching.
+		var wheres []map[string]any
+		if oneOfRaw, ok := whereMap[combOneOf]; ok {
+			var err error
+			wheres, err = expandWhereOneOf(oneOfRaw, whereMap)
+			if err != nil {
+				return nil, err
+			}
 		}
-		if len(normalizedWhere) > 0 {
-			common[keyWhere] = normalizedWhere
+
+		if len(wheres) == 0 {
+			wheres = append(wheres, whereMap)
 		}
+
+		for i := range len(wheres) {
+			commons = append(commons, maps.Clone(common))
+			normalizedWhere, err := normalizeWhere(commons[i], wheres[i])
+			if err != nil {
+				return nil, err
+			}
+			if len(normalizedWhere) > 0 {
+				commons[i][keyWhere] = normalizedWhere
+			}
+		}
+	}
+
+	if len(commons) == 0 {
+		commons = append(commons, common)
 	}
 
 	doItems, err := normalizeDo(fields[keyDo])
@@ -93,17 +116,62 @@ func Normalize(fields map[string]any) ([]map[string]any, error) {
 		return nil, err
 	}
 
+
 	// Expand each do modifier into its own flat rule, preserving do-sequence
 	// order. The instrument phase keeps this order between rules of the same
 	// kind unless a modifier sets order.
-	normalized := make([]map[string]any, 0, len(doItems))
-	for _, item := range doItems {
-		flat := maps.Clone(common)
-		maps.Copy(flat, item)
-		normalized = append(normalized, flat)
+	normalized := make([]map[string]any, 0, len(doItems) * len(commons))
+	for _, common := range commons {
+		for _, item := range doItems {
+			flat := maps.Clone(common)
+			maps.Copy(flat, item)
+			normalized = append(normalized, flat)
+		}
 	}
 
 	return normalized, nil
+}
+
+// expandWhereOneOf checks if qualifier compositions would produce more
+// rules and returns them.
+func expandWhereOneOf(oneOfRaw any, where map[string]any) ([]map[string]any, error) {
+	oneOfSlice, isSlice := oneOfRaw.([]any)
+	if !isSlice {
+		return nil, ex.Newf("where.one-of must be a slice")
+	}
+
+	if len(oneOfSlice) == 0 {
+		return nil, ex.Newf("where.one-of must be a non-empty slice")
+	}
+
+	normWhere := maps.Clone(where)
+	delete(normWhere, combOneOf)
+
+	var wheres []map[string]any
+	for i, itemRaw := range oneOfSlice {
+		itemMap, isMap := itemRaw.(map[string]any)
+		if !isMap {
+			return nil, ex.Newf("where.one-of[%d] must be a map", i)
+		}
+
+		if len(itemMap) > 1 {
+			return nil, ex.Newf("where.one-of[%d] must be a one element map", i)
+		}
+
+		whereClone := maps.Clone(normWhere)
+		for key, value := range itemMap {
+			switch key {
+			case selFunc, selFunctionCall:
+				whereClone[key] = value
+			default:
+				return nil, ex.Newf("where.one-of[%d] selector %s not supported", i, key)
+			}
+		}
+
+		wheres = append(wheres, whereClone)
+		// TODO: handle duplicate alternatives. E.g -func: Bind -func: Bind. I'm not sure if this is the right place.
+	}
+	return wheres, nil
 }
 
 // normalizeWhere splits the where map into selectors that get hoisted to the
