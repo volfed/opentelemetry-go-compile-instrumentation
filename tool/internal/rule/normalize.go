@@ -15,7 +15,8 @@ import (
 // in ADR-0003 and expands it into one or more flat rule maps expected by the
 // existing rule constructors. If the fields map contains neither "where" nor
 // "do", it is returned unchanged as a single-element slice (legacy passthrough
-// for inline test strings).
+// for inline test strings). Each where.one-of alternative expands into its own
+// flat rule(s), one per do modifier.
 //
 // Canonical structured form:
 //
@@ -74,41 +75,35 @@ func Normalize(fields map[string]any) ([]map[string]any, error) {
 		}
 	}
 
-	var commons []map[string]any
+	// Each where.one-of alternative yields its own set of flat selectors (a
+	// base); without one-of there is exactly one base.
+	bases := []map[string]any{common}
 	if whereRaw, ok := fields[keyWhere]; ok {
 		whereMap, isMap := whereRaw.(map[string]any)
 		if !isMap {
 			return nil, ex.Newf("where must be a map")
 		}
 
-		// The presence of qualifiers in where might cause rule branching.
-		var wheres []map[string]any
-		if oneOfRaw, ok := whereMap[combOneOf]; ok {
+		wheres := []map[string]any{whereMap}
+		if oneOfRaw, hasOneOf := whereMap[combOneOf]; hasOneOf {
 			var err error
-			wheres, err = expandWhereOneOf(oneOfRaw, whereMap)
-			if err != nil {
+			if wheres, err = expandWhereOneOf(oneOfRaw, whereMap); err != nil {
 				return nil, err
 			}
 		}
 
-		if len(wheres) == 0 {
-			wheres = append(wheres, whereMap)
-		}
-
-		for i := range len(wheres) {
-			commons = append(commons, maps.Clone(common))
-			normalizedWhere, err := normalizeWhere(commons[i], wheres[i])
+		bases = make([]map[string]any, 0, len(wheres))
+		for _, where := range wheres {
+			base := maps.Clone(common)
+			normalizedWhere, err := normalizeWhere(base, where)
 			if err != nil {
 				return nil, err
 			}
 			if len(normalizedWhere) > 0 {
-				commons[i][keyWhere] = normalizedWhere
+				base[keyWhere] = normalizedWhere
 			}
+			bases = append(bases, base)
 		}
-	}
-
-	if len(commons) == 0 {
-		commons = append(commons, common)
 	}
 
 	doItems, err := normalizeDo(fields[keyDo])
@@ -116,14 +111,13 @@ func Normalize(fields map[string]any) ([]map[string]any, error) {
 		return nil, err
 	}
 
-
 	// Expand each do modifier into its own flat rule, preserving do-sequence
 	// order. The instrument phase keeps this order between rules of the same
 	// kind unless a modifier sets order.
-	normalized := make([]map[string]any, 0, len(doItems) * len(commons))
-	for _, common := range commons {
+	normalized := make([]map[string]any, 0, len(bases)*len(doItems))
+	for _, base := range bases {
 		for _, item := range doItems {
-			flat := maps.Clone(common)
+			flat := maps.Clone(base)
 			maps.Copy(flat, item)
 			normalized = append(normalized, flat)
 		}
@@ -132,20 +126,31 @@ func Normalize(fields map[string]any) ([]map[string]any, error) {
 	return normalized, nil
 }
 
-// expandWhereOneOf checks if qualifier compositions would produce more
-// rules and returns them.
+// expandWhereOneOf returns one where map per where.one-of alternative. Each
+// map holds the selectors written next to one-of (for example recv or file)
+// plus the single selector of that alternative. Only func and function_call
+// may be used as alternatives.
 func expandWhereOneOf(oneOfRaw any, where map[string]any) ([]map[string]any, error) {
 	oneOfSlice, isSlice := oneOfRaw.([]any)
 	if !isSlice {
-		return nil, ex.Newf("where.one-of must be a slice")
+		return nil, ex.Newf("where.one-of must be a list")
 	}
 
 	if len(oneOfSlice) == 0 {
-		return nil, ex.Newf("where.one-of must be a non-empty slice")
+		return nil, ex.Newf("where.one-of must not be empty")
 	}
 
 	normWhere := maps.Clone(where)
 	delete(normWhere, combOneOf)
+
+	// The alternatives provide the func or function_call selector, so one set
+	// next to one-of would be silently replaced or combined with them.
+	for _, key := range []string{selFunc, selFunctionCall} {
+		if _, exists := normWhere[key]; exists {
+			return nil, ex.Newf(
+				"where.%s cannot be used together with where.one-of; add it as a one-of alternative", key)
+		}
+	}
 
 	var wheres []map[string]any
 	for i, itemRaw := range oneOfSlice {
@@ -154,8 +159,8 @@ func expandWhereOneOf(oneOfRaw any, where map[string]any) ([]map[string]any, err
 			return nil, ex.Newf("where.one-of[%d] must be a map", i)
 		}
 
-		if len(itemMap) > 1 {
-			return nil, ex.Newf("where.one-of[%d] must be a one element map", i)
+		if len(itemMap) != 1 {
+			return nil, ex.Newf("where.one-of[%d] must set exactly one selector", i)
 		}
 
 		whereClone := maps.Clone(normWhere)
@@ -164,7 +169,8 @@ func expandWhereOneOf(oneOfRaw any, where map[string]any) ([]map[string]any, err
 			case selFunc, selFunctionCall:
 				whereClone[key] = value
 			default:
-				return nil, ex.Newf("where.one-of[%d] selector %s not supported", i, key)
+				return nil, ex.Newf("where.one-of[%d]: selector %q is not supported; use %q or %q",
+					i, key, selFunc, selFunctionCall)
 			}
 		}
 
