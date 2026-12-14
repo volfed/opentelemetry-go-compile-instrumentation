@@ -91,7 +91,7 @@ func (f File) Rules() ([]InstRule, error) {
 		}
 		flatRules, err := Normalize(fields)
 		if err != nil {
-			return nil, err
+			return nil, ex.Wrapf(err, "rule %q", entry.Name)
 		}
 		for _, flatFields := range flatRules {
 			raw, marshalErr := yaml.Marshal(flatFields)
@@ -100,7 +100,7 @@ func (f File) Rules() ([]InstRule, error) {
 			}
 			r, ruleErr := newRule(raw, entry.Name, flatFields)
 			if ruleErr != nil {
-				return nil, ruleErr
+				return nil, ex.Wrapf(ruleErr, "rule %q", entry.Name)
 			}
 			if r.GetTarget().IsZero() {
 				return nil, ex.Newf("rule %q has an empty target; target is required", entry.Name)
@@ -136,7 +136,7 @@ func newRule(raw []byte, name string, fields map[string]any) (InstRule, error) {
 	case fields[selIdentifier] != nil:
 		return NewInstDeclRule(raw, name)
 	default:
-		return nil, ex.Newf("rule %q has no recognised selector", name)
+		return nil, ex.New("no recognised selector")
 	}
 }
 
