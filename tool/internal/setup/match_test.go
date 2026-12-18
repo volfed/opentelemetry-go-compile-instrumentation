@@ -1783,6 +1783,63 @@ func Target(value string) error { return nil }
 	assert.Equal(t, "matching", matchedFuncRules[0].Name)
 }
 
+func TestRunMatch_RecordsCandidateRules(t *testing.T) {
+	srcFile := writeGoSource(t, "mypkg.go", "package mypkg\n\nfunc Target() {}\n")
+
+	const importPath = "example.com/mypkg"
+	newRule := func(name, funcName, version string) *rule.InstFuncRule {
+		return &rule.InstFuncRule{
+			InstBaseRule: rule.InstBaseRule{
+				Name:    name,
+				Target:  rule.NewTarget(importPath),
+				Version: version,
+			},
+			Func:   funcName,
+			Before: "BeforeTarget",
+		}
+	}
+	matchingRule := newRule("matching", "Target", "")
+	inRangeRule := newRule("in-range", "Target", "v1.0.0,v2.0.0")
+	missingFuncRule := newRule("missing-func", "Missing", "")
+	outOfRangeRule := newRule("out-of-range", "Target", "v2.0.0")
+	otherPkgRule := &rule.InstFuncRule{
+		InstBaseRule: rule.InstBaseRule{Name: "other-pkg", Target: rule.NewTarget("example.com/other")},
+		Func:         "Target",
+		Before:       "BeforeTarget",
+	}
+
+	dep := &Dependency{
+		ImportPath: importPath,
+		Version:    "v1.2.0",
+		Sources:    []string{srcFile},
+		CgoFiles:   make(map[string]string),
+	}
+	rulesByTarget := map[string][]rule.InstRule{
+		importPath:          {matchingRule, inRangeRule, missingFuncRule, outOfRangeRule},
+		"example.com/other": {otherPkgRule},
+	}
+
+	sp := newTestSetupPhase()
+	sp.candidateRules = newCandidateRules()
+	set, err := sp.runMatch(t.Context(), dep, rulesByTarget, nil)
+	require.NoError(t, err)
+
+	assert.True(t, sp.candidateRules.contains(matchingRule))
+	assert.True(t, sp.candidateRules.contains(inRangeRule))
+	assert.True(t, sp.candidateRules.contains(missingFuncRule),
+		"a rule whose package is in the build is a candidate even if it matches nothing")
+	assert.False(t, sp.candidateRules.contains(outOfRangeRule),
+		"a rule whose version range excludes the dependency is not a candidate")
+	assert.False(t, sp.candidateRules.contains(otherPkgRule),
+		"a rule that targets another package is not a candidate")
+
+	matchedNames := make([]string, 0, 2)
+	for _, r := range set.AllFuncRules() {
+		matchedNames = append(matchedNames, r.Name)
+	}
+	assert.ElementsMatch(t, []string{"matching", "in-range"}, matchedNames)
+}
+
 func TestParseRuleFromYamlDeterministicOrder(t *testing.T) {
 	yamlContent := []byte(`
 zebra:

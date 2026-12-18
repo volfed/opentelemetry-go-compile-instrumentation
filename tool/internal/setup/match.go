@@ -259,6 +259,39 @@ func (sp *setupPhase) runMatch(
 	return sp.matchFilteredRules(ctx, dep, filteredRules, set)
 }
 
+// candidateRules is the set of rules that were a candidate for at least one
+// package: their target package is in the build, at a version inside the
+// rule's range. A candidate may still match nothing in the package source.
+// Matching runs in parallel, so the set is locked. The methods accept a nil
+// set, for a setupPhase that never ran matchDeps.
+type candidateRules struct {
+	mu    sync.Mutex
+	rules map[rule.InstRule]struct{}
+}
+
+func newCandidateRules() *candidateRules {
+	return &candidateRules{rules: make(map[rule.InstRule]struct{})}
+}
+
+func (cr *candidateRules) add(r rule.InstRule) {
+	if cr == nil {
+		return
+	}
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	cr.rules[r] = struct{}{}
+}
+
+func (cr *candidateRules) contains(r rule.InstRule) bool {
+	if cr == nil {
+		return false
+	}
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	_, ok := cr.rules[r]
+	return ok
+}
+
 func (sp *setupPhase) filterCandidateRules(dep *Dependency, rules []rule.InstRule) []rule.InstRule {
 	filteredRules := make([]rule.InstRule, 0, len(rules))
 	for _, r := range rules {
@@ -276,6 +309,9 @@ func (sp *setupPhase) filterCandidateRules(dep *Dependency, rules []rule.InstRul
 			sp.reportDecision("", r, "receiver_not_in_deps")
 			continue
 		}
+		// The rule's target package is in the build at a version inside the
+		// rule's range.
+		sp.candidateRules.add(r)
 		filteredRules = append(filteredRules, r)
 	}
 	return filteredRules
@@ -1708,6 +1744,11 @@ func (sp *setupPhase) matchDeps(
 	}
 	if instrument.DiffDebugEnabled() && sp.decisionMu == nil {
 		sp.decisionMu = &sync.Mutex{}
+	}
+	// Created before the workers start, and kept across the injection passes,
+	// which call matchDeps again.
+	if sp.candidateRules == nil {
+		sp.candidateRules = newCandidateRules()
 	}
 
 	exactRules := idx.exactRules
