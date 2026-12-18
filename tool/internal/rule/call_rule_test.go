@@ -349,6 +349,17 @@ replace: "traced({{ . }})"
 			wantErr:     true,
 			errContains: "invalid method_call format",
 		},
+		{
+			name: "required rejected",
+			yaml: `
+function_call: net/http.Get
+replace: "traced({{ . }})"
+required: true
+`,
+			ruleName:    "bad",
+			wantErr:     true,
+			errContains: "required is not accepted",
+		},
 	}
 
 	for _, tt := range tests {

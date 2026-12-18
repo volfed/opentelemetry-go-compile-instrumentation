@@ -17,6 +17,7 @@ func TestNewInstDirectiveRule(t *testing.T) {
 		yamlContent string
 		ruleName    string
 		expectError bool
+		errContains string
 	}{
 		{
 			name: "valid directive",
@@ -105,6 +106,18 @@ template: "_ = 0"
 			ruleName:    "shadow-instrument",
 			expectError: true,
 		},
+		{
+			name: "required rejected",
+			yamlContent: `
+directive: "otelc:span"
+target: main
+template: "_ = 0"
+required: true
+`,
+			ruleName:    "bad",
+			expectError: true,
+			errContains: "required is not accepted",
+		},
 	}
 
 	for _, tt := range tests {
@@ -119,6 +132,9 @@ template: "_ = 0"
 			r, err := NewInstDirectiveRule(data, tt.ruleName)
 			if tt.expectError {
 				require.Error(t, err)
+				if tt.errContains != "" {
+					assert.Contains(t, err.Error(), tt.errContains)
+				}
 				require.Nil(t, r)
 				return
 			}

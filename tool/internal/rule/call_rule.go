@@ -176,6 +176,9 @@ func parseMethodCall(methodCall string) (string, string, string, error) {
 }
 
 func (r *InstCallRule) validate() error {
+	if err := r.rejectRequired(); err != nil {
+		return err
+	}
 	// parseSelector already validated the FunctionCall and MethodCall format.
 	if strings.TrimSpace(r.Replace) == "" && len(r.AppendArgs) == 0 {
 		return ex.Newf("at least one of replace or append_args must be set")

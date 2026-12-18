@@ -13,10 +13,11 @@ import (
 
 func TestNewInstFileRule(t *testing.T) {
 	tests := []struct {
-		name    string
-		yaml    string
-		wantErr bool
-		check   func(*testing.T, *InstFileRule)
+		name        string
+		yaml        string
+		wantErr     bool
+		errContains string
+		check       func(*testing.T, *InstFileRule)
 	}{
 		{
 			name: "valid rule",
@@ -109,6 +110,12 @@ path: github.com/example/pkg
 			yaml:    "target: example.com/pkg\npath: github.com/example/pkg\nfile: ..\\secret.go",
 			wantErr: true,
 		},
+		{
+			name:        "required rejected",
+			yaml:        "target: example.com/pkg\npath: github.com/example/pkg\nfile: my_file.go\nrequired: true",
+			wantErr:     true,
+			errContains: "required is not accepted",
+		},
 	}
 
 	for _, tt := range tests {
@@ -120,6 +127,9 @@ path: github.com/example/pkg
 			r, err := NewInstFileRule(data, tt.name)
 			if tt.wantErr {
 				require.Error(t, err)
+				if tt.errContains != "" {
+					assert.Contains(t, err.Error(), tt.errContains)
+				}
 				return
 			}
 			require.NoError(t, err)

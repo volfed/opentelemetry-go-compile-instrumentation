@@ -84,6 +84,9 @@ func NewInstLitRule(data []byte, name string) (*InstLitRule, error) {
 }
 
 func (r *InstLitRule) validate() error {
+	if err := r.rejectRequired(); err != nil {
+		return err
+	}
 	// StructLiteral format already validated in NewInstLitRule.
 	if strings.TrimSpace(r.StructLiteral) == "" {
 		return ex.Newf("struct_literal cannot be empty")

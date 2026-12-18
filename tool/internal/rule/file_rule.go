@@ -77,6 +77,9 @@ func hasParentTraversal(p string) bool {
 }
 
 func (r *InstFileRule) validate() error {
+	if err := r.rejectRequired(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(r.File) == "" {
 		return ex.Newf("file cannot be empty")
 	}

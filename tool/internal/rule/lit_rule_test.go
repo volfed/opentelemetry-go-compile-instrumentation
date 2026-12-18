@@ -306,6 +306,19 @@ field:
 			wantErr:     true,
 			errContains: "field[0] cannot be empty",
 		},
+		{
+			name: "required rejected",
+			yaml: `
+struct_literal: net/http.Transport
+field:
+  - name: Internal
+    value: "true"
+required: true
+`,
+			ruleName:    "bad",
+			wantErr:     true,
+			errContains: "required is not accepted",
+		},
 	}
 
 	for _, tt := range tests {
